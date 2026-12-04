@@ -2924,8 +2924,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   </div>
                   <div>
                     {isZh
-                      ? "引擎通过工具目录暴露 332 个受控原子工具，默认只展示 3 个核心工具，其余按需发现。"
-                      : "The engine exposes 332 atomic tools through a catalog. Shows 3 core tools by default; other tools are discovered on demand."}
+                      ? "引擎通过工具目录暴露 330 个受控原子工具，默认只展示 3 个核心工具，其余按需发现。"
+                      : "The engine exposes 330 atomic tools through a catalog. Shows 3 core tools by default; other tools are discovered on demand."}
                   </div>
                   <div className="pt-1">
                     <button
@@ -2948,7 +2948,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   </div>
                 </div>
                 <div className="text-[11px] font-mono text-theme-muted pt-0.5">
-                  332 Atomic Tools &bull; 3 Core Meta Tools &bull; Secure MCP Tunnel
+                  330 Atomic Tools &bull; 3 Core Meta Tools &bull; Secure MCP Tunnel
                 </div>
               </div>
             </div>

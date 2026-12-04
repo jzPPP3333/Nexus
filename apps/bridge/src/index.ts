@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import child_process from "node:child_process";
 import dotenv from "dotenv";
 import { NexusClient } from "./nexus-client.js";
+import { CustomToolManager } from "./custom-tools.js";
 import {
   handleMcpHttpRequest,
   CANONICAL_TOOL_COUNT,
@@ -2141,6 +2142,109 @@ export async function handleBridgeRequest(req: http.IncomingMessage, res: http.S
       res.end(JSON.stringify({ isError: true, error: err.message || String(err) }));
     }
     return;
+  }
+
+  // 6.8.15 Custom Script Tools Endpoints (Local Desktop / Loopback Management)
+  if (pathname === "/api/custom-tools" || pathname.startsWith("/api/custom-tools/")) {
+    const remoteAddr = req.socket.remoteAddress || "";
+    const isLoopbackPeer = remoteAddr === "127.0.0.1" || remoteAddr === "::1" || remoteAddr === "::ffff:127.0.0.1";
+    const hasForwarding = Boolean(
+      req.headers["x-forwarded-for"] ||
+      req.headers["cf-connecting-ip"] ||
+      req.headers["forwarded"] ||
+      req.headers["x-real-ip"]
+    );
+    const origin = (req.headers.origin || "").trim().toLowerCase();
+    const isTrustedDesktopOrigin =
+      !origin ||
+      origin === "http://tauri.localhost" ||
+      origin === "https://tauri.localhost" ||
+      origin === "tauri://localhost" ||
+      origin === "http://localhost:1420" ||
+      origin === "http://127.0.0.1:1420";
+    const allowed =
+      verifyLoopbackManagementAuth(req) ||
+      (isLoopbackPeer && !hasForwarding && isLoopbackHost(req.headers.host) && isTrustedDesktopOrigin);
+    if (!allowed) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "FORBIDDEN", message: "Custom tools management requires local desktop or loopback authorization" }));
+      return;
+    }
+    const mgr = CustomToolManager.getInstance();
+    mgr.setAuthorizedRootsProvider(async () => {
+      try {
+        const projs = await nexusClient.getProjects(true);
+        return projs.map((p) => p.rootPath).filter((r): r is string => Boolean(r));
+      } catch {
+        return [];
+      }
+    });
+    const sendJson = (status: number, payload: any) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(payload));
+    };
+
+    try {
+      if (pathname === "/api/custom-tools" && req.method === "GET") {
+        const tools = mgr.scan();
+        mgr.syncToDynamicCatalog(DynamicCatalog.getInstance());
+        return sendJson(200, { success: true, rootDir: mgr.rootDir, tools });
+      }
+      if (pathname === "/api/custom-tools/create" && req.method === "POST") {
+        const body = JSON.parse((await readRequestBody(req, 512 * 1024)) || "{}");
+        const created = mgr.scaffoldTool(body);
+        return sendJson(200, { success: true, tool: created });
+      }
+      if (pathname === "/api/custom-tools/open-folder" && req.method === "POST") {
+        const body = JSON.parse((await readRequestBody(req, 64 * 1024)) || "{}");
+        const target = body.name ? mgr.getTool(body.name)?.dir || mgr.rootDir : mgr.rootDir;
+        if (process.platform === "win32") {
+          child_process.spawn("explorer.exe", [target], { detached: true, stdio: "ignore" }).unref();
+        } else if (process.platform === "darwin") {
+          child_process.spawn("open", [target], { detached: true, stdio: "ignore" }).unref();
+        } else {
+          child_process.spawn("xdg-open", [target], { detached: true, stdio: "ignore" }).unref();
+        }
+        return sendJson(200, { success: true, path: target });
+      }
+
+      const sub = pathname.slice("/api/custom-tools/".length);
+      const parts = sub.split("/").filter(Boolean);
+      const toolName = decodeURIComponent(parts[0] || "");
+      const action = parts[1] || "";
+
+      if (action === "toggle" && req.method === "POST") {
+        const body = JSON.parse((await readRequestBody(req, 64 * 1024)) || "{}");
+        const updated = mgr.setEnabled(toolName, Boolean(body.enabled));
+        return sendJson(200, { success: true, tool: updated });
+      }
+      if (action === "risk" && req.method === "POST") {
+        const body = JSON.parse((await readRequestBody(req, 64 * 1024)) || "{}");
+        const updated = mgr.updateToolRisk(toolName, body.risk);
+        return sendJson(200, { success: true, tool: updated });
+      }
+      if (!action && req.method === "DELETE" && toolName) {
+        mgr.deleteTool(toolName);
+        return sendJson(200, { success: true });
+      }
+      if (action === "files" && req.method === "GET") {
+        const data = mgr.readToolFiles(toolName);
+        return sendJson(200, { success: true, ...data });
+      }
+      if (action === "file" && req.method === "POST") {
+        const body = JSON.parse((await readRequestBody(req, 1024 * 1024)) || "{}");
+        const updated = mgr.saveToolFile(toolName, body.fileName, String(body.content ?? ""));
+        return sendJson(200, { success: true, tool: updated });
+      }
+      if (action === "test" && req.method === "POST") {
+        const body = JSON.parse((await readRequestBody(req, 512 * 1024)) || "{}");
+        const result = await mgr.executeTool(toolName, body.arguments || {}, { isLocalTest: true });
+        return sendJson(200, { success: true, result });
+      }
+      return sendJson(404, { error: "Not found" });
+    } catch (err: any) {
+      return sendJson(400, { success: false, error: err?.message || String(err) });
+    }
   }
 
   // 6.8.2 MCP Security & Execution Policy Endpoints

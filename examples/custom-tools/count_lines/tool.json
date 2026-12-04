@@ -1,0 +1,21 @@
+{
+  "name": "count_lines",
+  "description": "Count non-empty lines in a UTF-8 text string passed via stdin.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "text": {
+        "type": "string",
+        "description": "Text content to count lines for"
+      }
+    },
+    "required": ["text"],
+    "additionalProperties": false
+  },
+  "runtime": "python",
+  "entry": "main.py",
+  "timeoutMs": 15000,
+  "maxOutputBytes": 65536,
+  "env": ["PATH"],
+  "risk": "read"
+}

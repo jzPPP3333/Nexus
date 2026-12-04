@@ -22,6 +22,7 @@ import {
 } from "./project-builder/index.js";
 import { ProviderRuntime, DynamicCatalog, McpSecurityPolicyManager, ScriptRunner, TokenGuardrail, HandleManager, isBlenderTool, executeBlenderScript, getBlenderSceneInfo, findBlenderExecutable } from "./generic-mcp/index.js";
 import { UnityGameDevMcpProvider } from "./unity-gamedev-provider.js";
+import { CustomToolManager } from "./custom-tools.js";
 import { BRIDGE_VERSION } from "./version.js";
 
 export { CANONICAL_TOOL_COUNT };
@@ -1473,6 +1474,16 @@ export function createMcpServer(nexusClient: NexusClient, targetProviderId?: str
   const dynamicCatalog = DynamicCatalog.getInstance();
   const policyManager = McpSecurityPolicyManager.getInstance();
   ProviderRegistry.getInstance().setNexusClient(nexusClient);
+  const customToolMgr = CustomToolManager.getInstance();
+  customToolMgr.setAuthorizedRootsProvider(async () => {
+    try {
+      const projs = await nexusClient.getProjects(true);
+      return projs.map((p) => p.rootPath).filter((r): r is string => Boolean(r));
+    } catch {
+      return [];
+    }
+  });
+  customToolMgr.startWatching(dynamicCatalog);
 
   const cleanTargetId = targetProviderId?.trim().toLowerCase();
   const isMasterTokenMode = policyManager.isMasterTokenOptimization();
@@ -1726,6 +1737,67 @@ ${text}` }],
       const isP0Enabled =
         process.env.NEXUS_TOKEN_P0_ENABLED !== "false" &&
         process.env.NEXUS_TOKEN_SLIM_ENABLED !== "false";
+
+      if (name === "custom_tool_scaffold") {
+        const created = CustomToolManager.getInstance().scaffoldTool({
+          name: args.name,
+          description: args.description,
+          runtime: args.runtime,
+          risk: args.risk,
+          scriptContent: args.scriptContent,
+          inputSchema: args.inputSchema,
+        });
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                {
+                  ok: true,
+                  fullName: created.fullName,
+                  dir: created.dir,
+                  enabled: created.enabled,
+                  message: "Draft created (disabled by default). Ask the user to review and enable it in Nexus Desktop > Custom Tools.",
+                },
+                null,
+                2
+              ),
+            },
+          ],
+        };
+      }
+
+      if (name.startsWith("custom_")) {
+        const customPolicyMgr = McpSecurityPolicyManager.getInstance();
+        const customRes = await CustomToolManager.getInstance().executeTool(name, args, {
+          safetyModeEnabled: !customPolicyMgr.isUnrestrictedMode(),
+          approvalId:
+            args.approvalId || (customPolicyMgr.isUnrestrictedMode() ? `app_unrestricted_${Date.now()}` : undefined),
+        });
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                customRes.result !== undefined
+                  ? {
+                      ok: customRes.ok,
+                      exitCode: customRes.exitCode,
+                      timedOut: customRes.timedOut,
+                      truncated: customRes.truncated,
+                      result: customRes.result,
+                      ...(customRes.stderr ? { stderr: customRes.stderr } : {}),
+                    }
+                  : customRes,
+                null,
+                2
+              ),
+            },
+          ],
+          isError: !customRes.ok,
+          structuredContent: customRes,
+        };
+      }
 
       // 1.0 Multi-Model Relay Meta-Tool
       if (name === "nexus_relay_dispatch" || name === "relay_dispatch") {
@@ -2420,19 +2492,44 @@ ${text}` }],
           };
         });
 
-        // C. Universal Meta Tools (Top-Level Orchestration & Discovery - 3 Meta Tools)
-        const metaCandidates = UNIVERSAL_META_TOOLS.map((mt) => ({
-          name: mt.name,
-          category: "meta",
-          providerId: "nexus-meta",
-          source: "顶层元工具 (Universal Meta)",
-          description: mt.description || "",
-          keywords: ["meta", "orchestrator", "chatgpt", "script", "python", "node", "discover", "execute", "tools", "action"],
-          parameters: (mt.inputSchema?.properties ? Object.keys(mt.inputSchema.properties) : []).filter((p) => !INTERNAL_HOST_PARAMS.has(p)),
-          required: (mt.inputSchema?.required || []).filter((p: string) => !INTERNAL_HOST_PARAMS.has(p)),
-          inputSchema: mt.inputSchema,
-          isExternal: false,
-        }));
+        // C. Universal Meta Tools (Top-Level Orchestration & Discovery - 3 Meta Tools + custom_tool_scaffold)
+        const metaCandidates = [
+          ...UNIVERSAL_META_TOOLS.map((mt) => ({
+            name: mt.name,
+            category: "meta",
+            providerId: "nexus-meta",
+            source: "顶层元工具 (Universal Meta)",
+            description: mt.description || "",
+            keywords: ["meta", "orchestrator", "chatgpt", "script", "python", "node", "discover", "execute", "tools", "action"],
+            parameters: (mt.inputSchema?.properties ? Object.keys(mt.inputSchema.properties) : []).filter((p) => !INTERNAL_HOST_PARAMS.has(p)),
+            required: (mt.inputSchema?.required || []).filter((p: string) => !INTERNAL_HOST_PARAMS.has(p)),
+            inputSchema: mt.inputSchema,
+            isExternal: false,
+          })),
+          {
+            name: "custom_tool_scaffold",
+            category: "custom-tools",
+            providerId: "custom-tools",
+            source: "内置脚手架 (Scaffold)",
+            description: "Generate a draft tool.json + script under custom-tools/<name>/ (always disabled until user enables it in Desktop UI).",
+            keywords: ["custom", "tool", "scaffold", "script", "python", "node"],
+            parameters: ["name", "description", "runtime", "risk", "scriptContent", "inputSchema"],
+            required: ["name", "description"],
+            inputSchema: {
+              type: "object",
+              properties: {
+                name: { type: "string", description: "Tool name matching ^[a-z0-9_]+$" },
+                description: { type: "string" },
+                runtime: { type: "string", enum: ["python", "node", "powershell"] },
+                risk: { type: "string", enum: ["read", "write", "exec"] },
+                scriptContent: { type: "string" },
+                inputSchema: { type: "object" },
+              },
+              required: ["name", "description"],
+            },
+            isExternal: false,
+          },
+        ];
 
         // Combined Active Tool Pool: Meta Tools + Canonical Tools + Dynamic MCP Candidates
         const allActiveTools = [...metaCandidates, ...canonicalCandidates, ...dynamicCandidates];
@@ -2997,6 +3094,50 @@ ${text}` }],
         };
 
         if (dynamicTool) {
+          if (dynamicTool.providerId === "custom-tools") {
+            const customPolicyMgr = McpSecurityPolicyManager.getInstance();
+            const customRes = await CustomToolManager.getInstance().executeTool(dynamicTool.name, actionArgs, {
+              safetyModeEnabled: !customPolicyMgr.isUnrestrictedMode(),
+              approvalId:
+                actionArgs.approvalId ||
+                (customPolicyMgr.isUnrestrictedMode() ? `app_unrestricted_${Date.now()}` : undefined),
+            });
+            const textPayload =
+              customRes.result !== undefined
+                ? JSON.stringify(
+                    {
+                      ok: customRes.ok,
+                      exitCode: customRes.exitCode,
+                      timedOut: customRes.timedOut,
+                      truncated: customRes.truncated,
+                      result: customRes.result,
+                      ...(customRes.stderr ? { stderr: customRes.stderr } : {}),
+                    },
+                    null,
+                    2
+                  )
+                : JSON.stringify(
+                    {
+                      ok: customRes.ok,
+                      exitCode: customRes.exitCode,
+                      timedOut: customRes.timedOut,
+                      truncated: customRes.truncated,
+                      stdout: customRes.stdout,
+                      stderr: customRes.stderr,
+                      ...(customRes.error ? { error: customRes.error, code: customRes.code } : {}),
+                    },
+                    null,
+                    2
+                  );
+            return enforceActionPostRules(
+              {
+                content: [{ type: "text", text: textPayload }],
+                isError: !customRes.ok,
+                structuredContent: customRes,
+              },
+              actionTool
+            );
+          }
           const execResult = await providerRuntime.executeTool(dynamicTool.qualifiedName, actionArgs);
           const fullOpt = Boolean(actionArgs.full || actionArgs._full || args.full);
           return enforceActionPostRules(TokenGuardrail.sanitizeToolResult({

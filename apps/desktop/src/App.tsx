@@ -22,6 +22,7 @@ import { TokensPage } from "./pages/TokensPage.js";
 import { ApprovalsPage } from "./pages/ApprovalsPage.js";
 import { ActivityPage } from "./pages/ActivityPage.js";
 import { SkillsPage } from "./pages/SkillsPage.js";
+import { CustomToolsPage } from "./pages/CustomToolsPage.js";
 import { GlobalRulesPage } from "./pages/GlobalRulesPage.js";
 import { StoragePage } from "./pages/StoragePage.js";
 import { SettingsPage } from "./pages/SettingsPage.js";
@@ -449,6 +450,11 @@ export const App: React.FC = () => {
       subtitle: tText("确定性本地任务工作流与执行规范", "Deterministic Workflows & Automation Tasks", "確定的なローカルタスクワークフローと実行仕様", "Deterministische Workflows & Automatisierungsaufgaben"),
       breadcrumb: tText("智能管理", "INTELLIGENCE", "インテリジェンス", "INTELLIGENZ"),
     },
+    "custom-tools": {
+      title: tText("自定义脚本工具", "Custom Script Tools", "カスタムツール", "Custom Script Tools"),
+      subtitle: tText("本地 Python/Node/PowerShell 脚本扩展", "Local Script Extensions & Approval", "ローカルスクリプト拡張と承認", "Lokale Skript-Erweiterungen"),
+      breadcrumb: tText("智能管理", "INTELLIGENCE", "インテリジェンス", "INTELLIGENZ"),
+    },
     settings: {
       title: tText("应用设置", "Settings", "設定", "Einstellungen"),
       subtitle: tText("系统配置、安全策略与本地基础设施", "Configuration, System Trust & Local Infrastructure", "システム設定、セキュリティポリシー、ローカルインフラ", "Konfiguration, Systemsicherheit & Infrastruktur"),
@@ -635,6 +641,8 @@ export const App: React.FC = () => {
                 projectId={selectedProjectId ?? undefined}
               />
             )}
+
+            {currentPage === "custom-tools" && <CustomToolsPage />}
 
             
             {currentPage === "settings" && (

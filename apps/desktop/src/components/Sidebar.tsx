@@ -31,6 +31,7 @@ export type NavPage =
   | "mcp-tools"
   | "mcp-registry"
   | "skills"
+  | "custom-tools"
   | "settings"
   // Legacy compatibility aliases
   | "jobs"
@@ -113,6 +114,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: "skills",
           label: tText("技能中心", "Skills Hub", "スキルハブ", "Skill-Zentrum"),
           icon: Sparkles,
+        },
+        {
+          id: "custom-tools",
+          label: tText("自定义工具", "Custom Tools", "カスタムツール", "Custom Tools"),
+          icon: FolderLock,
         },
       ],
     },

@@ -162,11 +162,11 @@ export const McpServersPage: React.FC<McpServersPageProps> = ({
   const builtinServers = [
     {
       id: "srv-core",
-      name: isZh ? "Nexus 核心 MCP 服务 (Canonical 332)" : "Nexus Core MCP Server",
-      description: isZh ? "提供 332 个受控 Canonical 工具与沙箱环境" : "Local Model Context Protocol loopback server on standard port 18080",
+      name: isZh ? "Nexus 核心 MCP 服务 (Canonical 330)" : "Nexus Core MCP Server",
+      description: isZh ? "提供 330 个受控 Canonical 工具与沙箱环境" : "Local Model Context Protocol loopback server on standard port 18080",
       endpoint: "http://127.0.0.1:18080/mcp",
       protocol: "2024-11-05",
-      toolsCount: mcpStatus?.toolsCount || 332,
+      toolsCount: mcpStatus?.toolsCount || 330,
       status: mcpStatus && !mcpStatus.paused ? (isZh ? "已连接" : "Connected") : (isZh ? "待命" : "Standby"),
     },
     {
@@ -190,7 +190,7 @@ export const McpServersPage: React.FC<McpServersPageProps> = ({
           </h1>
           <p className="text-xs text-theme-muted mt-0.5">
             {isZh
-              ? "内置 332+ 核心能力与动态外部 MCP Providers 汇聚"
+              ? "内置 330+ 核心能力与动态外部 MCP Providers 汇聚"
               : "Unified built-in tools & dynamic external MCP providers"}
           </p>
         </div>

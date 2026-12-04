@@ -328,7 +328,7 @@ AI evaluates result
                                    ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │                   Nexus Local Runner Daemon                            │
-│  332 Canonical Tools · Action Ledger WAL · Worktrees · LSP · Skills    │
+│  330 Canonical Tools · Action Ledger WAL · Worktrees · LSP · Skills    │
 │  Windows Computer Use · Browser Engine · External MCP Providers        │
 └────────────────────────────────────────────────────────────────────────┘
 ```
@@ -394,6 +394,46 @@ cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
 - **Reddit**: [u/OutrageousRabbit3296](https://www.reddit.com/user/OutrageousRabbit3296)
 - **Issues & Discussions**: [GitHub Issues](https://github.com/ysunyang4/Nexus/issues) · [GitHub Discussions](https://github.com/ysunyang4/Nexus/discussions)
 - **Commercial Licensing**: `ysunyang4@gmail.com`
+
+---
+
+## Custom Script Tools
+
+Nexus lets you turn local scripts (`python`, `node`, `powershell`, or `exe`) into MCP tools by placing a `tool.json` manifest and script file under `<AppData>/LocalBridge/custom-tools/<name>/` (or `~/.localbridge/custom-tools/<name>/`).
+
+### Directory & `tool.json` Format
+
+```json
+{
+  "name": "count_lines",
+  "description": "Count non-empty lines in a UTF-8 text string passed via stdin.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "text": { "type": "string", "description": "Text content to count lines for" }
+    },
+    "required": ["text"],
+    "additionalProperties": false
+  },
+  "runtime": "python",
+  "entry": "main.py",
+  "timeoutMs": 15000,
+  "maxOutputBytes": 65536,
+  "env": ["PATH"],
+  "risk": "read"
+}
+```
+
+- `name`: `[a-z0-9_]` only; exposed to MCP as `custom_<name>` (built-in collisions are rejected).
+- `entry`: relative path inside the tool folder (`..`, absolute paths, and escaping symlinks are blocked).
+- `risk`: `read` | `write` | `exec`. `write`/`exec` require approval (or Unrestricted Mode); `exec` is blocked in Safety Mode.
+- See [`examples/custom-tools/count_lines`](examples/custom-tools/count_lines) for a runnable example.
+
+### Security Model
+
+- **Runs with your current OS user privileges**: Only enable custom scripts that you have written or personally reviewed.
+- **Disabled by default & SHA-256 locked**: Newly discovered or scaffolded (`custom_tool_scaffold`) tools stay disabled until manually enabled in **Nexus Desktop → Custom Tools**. Any edit to `tool.json` or the entry script changes the SHA-256 hash and automatically disables the tool until re-approved.
+- **No shell interpolation**: Arguments are validated against `inputSchema` and written as JSON to `stdin`; processes spawn with `shell: false`, timeout process-tree termination, `maxOutputBytes` truncation, allowlisted `env`, and credential redaction.
 
 ---
 
