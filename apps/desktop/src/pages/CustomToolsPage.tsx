@@ -312,8 +312,8 @@ export const CustomToolsPage: React.FC = () => {
 
   if (editingTool) {
     return (
-      <div className="flex-1 flex flex-col h-full p-5 space-y-4 overflow-y-auto font-mono text-xs">
-        <div className="flex items-center justify-between border-b border-theme-subtle pb-3">
+      <div className="flex-1 flex flex-col h-full p-5 space-y-4 overflow-hidden font-mono text-xs">
+        <div className="flex items-center justify-between border-b border-theme-subtle pb-3 shrink-0">
           <div className="flex items-center gap-3">
             <button
               onClick={() => setEditingTool(null)}
@@ -347,13 +347,13 @@ export const CustomToolsPage: React.FC = () => {
         </div>
 
         {(bannerError || editingTool.error) && (
-          <div className="p-2.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-400">
+          <div className="p-2.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-400 shrink-0">
             {bannerError || editingTool.error}
           </div>
         )}
 
-        <div className="grid grid-cols-12 gap-4 flex-1 min-h-[280px]">
-          <div className="col-span-3 border border-theme-subtle rounded p-2 space-y-1">
+        <div className="grid grid-cols-12 gap-4 flex-1 min-h-0 overflow-hidden">
+          <div className="col-span-3 border border-theme-subtle rounded p-2 space-y-1 min-h-0 overflow-y-auto">
             <div className="flex items-center justify-between px-2 py-1">
               <span className="text-[11px] text-theme-muted uppercase">Files</span>
               <button
@@ -380,8 +380,8 @@ export const CustomToolsPage: React.FC = () => {
               </button>
             ))}
           </div>
-          <div className="col-span-9 border border-theme-subtle rounded flex flex-col">
-            <div className="flex items-center justify-between px-3 py-2 border-b border-theme-subtle">
+          <div className="col-span-9 border border-theme-subtle rounded flex flex-col min-h-0 overflow-hidden">
+            <div className="flex items-center justify-between px-3 py-2 border-b border-theme-subtle shrink-0">
               <span>{activeFile}</span>
               <button
                 onClick={handleSaveFile}
@@ -392,7 +392,7 @@ export const CustomToolsPage: React.FC = () => {
               </button>
             </div>
             <div
-              className="flex-1 overflow-auto min-h-[240px]"
+              className="flex-1 min-h-0 overflow-y-auto"
               onKeyDown={(e) => {
                 if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
                   e.preventDefault();
@@ -403,6 +403,7 @@ export const CustomToolsPage: React.FC = () => {
               <CodeMirror
                 value={editorText}
                 height="100%"
+                style={{ height: "100%" }}
                 className="h-full text-xs"
                 theme={isDark ? oneDark : "light"}
                 extensions={editorExtensions}
@@ -420,7 +421,7 @@ export const CustomToolsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="border border-theme-subtle rounded p-3 space-y-2">
+        <div className="border border-theme-subtle rounded p-3 space-y-2 shrink-0">
           <div className="flex items-center justify-between">
             <span className="font-semibold text-theme-primary">Local Test Runner (Desktop Only)</span>
             <button
