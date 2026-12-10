@@ -449,6 +449,126 @@ export const managementRoutes: FastifyPluginAsync<ManagementRoutesOptions> = asy
   fastify.post<{ Body?: StopFullControlParams }>("/full-control/stop", stopFullControlHandler);
   fastify.post<{ Body?: StopFullControlParams }>("/management/full-control/stop", stopFullControlHandler);
 
+  // Gemini Key Door: the bridge gateway (:8787) owns the key store; the Core
+  // proxies its loopback management endpoints so the desktop app can manage
+  // the door through the usual management API.
+  const callGeminiKeyDoor = async (method: "GET" | "POST", suffix: string, body?: unknown) => {
+    const port = parseInt(process.env.NEXUS_BRIDGE_PORT || "8787", 10);
+    const host = process.env.NEXUS_BRIDGE_HOST || "127.0.0.1";
+    const token =
+      process.env.NEXUS_BRIDGE_TOKEN || process.env.LOCALBRIDGE_MANAGEMENT_TOKEN || "";
+    const res = await fetch(`http://${host}:${port}/gemini/key${suffix}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new LocalBridgeError(
+        LocalBridgeErrorCode.INTERNAL_ERROR,
+        data?.error || `Gemini key door request failed (HTTP ${res.status})`
+      );
+    }
+    return data;
+  };
+
+  const geminiKeyDoorHandler =
+    (method: "GET" | "POST", suffix: string) =>
+    async (_request: FastifyRequest, reply: FastifyReply) => {
+      try {
+        return reply.status(200).send(await callGeminiKeyDoor(method, suffix));
+      } catch (err: any) {
+        if (err instanceof LocalBridgeError) {
+          return reply.status(400).send({ code: err.code, message: err.message });
+        }
+        return reply.status(502).send({
+          code: "BRIDGE_UNREACHABLE",
+          message: `Gemini key door (bridge gateway) is not reachable: ${err?.message || err}`,
+        });
+      }
+    };
+
+  fastify.get("/gemini-key", geminiKeyDoorHandler("GET", ""));
+  fastify.get("/management/gemini-key", geminiKeyDoorHandler("GET", ""));
+  fastify.post("/gemini-key/enable", geminiKeyDoorHandler("POST", "/enable"));
+  fastify.post("/management/gemini-key/enable", geminiKeyDoorHandler("POST", "/enable"));
+  fastify.post("/gemini-key/rotate", geminiKeyDoorHandler("POST", "/rotate"));
+  fastify.post("/management/gemini-key/rotate", geminiKeyDoorHandler("POST", "/rotate"));
+  fastify.post("/gemini-key/disable", geminiKeyDoorHandler("POST", "/disable"));
+  fastify.post("/management/gemini-key/disable", geminiKeyDoorHandler("POST", "/disable"));
+
+  const geminiKeyBaseUrlHandler = async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const baseUrl = (request.body as any)?.baseUrl ?? "";
+      return reply.status(200).send(await callGeminiKeyDoor("POST", "/base-url", { baseUrl }));
+    } catch (err: any) {
+      if (err instanceof LocalBridgeError) {
+        return reply.status(400).send({ code: err.code, message: err.message });
+      }
+      return reply.status(502).send({
+        code: "BRIDGE_UNREACHABLE",
+        message: `Gemini key door (bridge gateway) is not reachable: ${err?.message || err}`,
+      });
+    }
+  };
+
+  fastify.post("/gemini-key/base-url", geminiKeyBaseUrlHandler);
+  fastify.post("/management/gemini-key/base-url", geminiKeyBaseUrlHandler);
+
+  // Gemini key door one-click tunnel: same proxy pattern, bridge path
+  // /gemini/tunnel.
+  const callGeminiTunnel = async (method: "GET" | "POST", suffix: string, body?: unknown) => {
+    const port = parseInt(process.env.NEXUS_BRIDGE_PORT || "8787", 10);
+    const host = process.env.NEXUS_BRIDGE_HOST || "127.0.0.1";
+    const token =
+      process.env.NEXUS_BRIDGE_TOKEN || process.env.LOCALBRIDGE_MANAGEMENT_TOKEN || "";
+    const res = await fetch(`http://${host}:${port}/gemini/tunnel${suffix}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new LocalBridgeError(
+        LocalBridgeErrorCode.INTERNAL_ERROR,
+        data?.error || `Gemini tunnel request failed (HTTP ${res.status})`
+      );
+    }
+    return data;
+  };
+
+  const geminiTunnelHandler =
+    (method: "GET" | "POST", suffix: string, withBody = false) =>
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const body = withBody ? ((request.body as any) ?? {}) : undefined;
+        return reply.status(200).send(await callGeminiTunnel(method, suffix, body));
+      } catch (err: any) {
+        if (err instanceof LocalBridgeError) {
+          return reply.status(400).send({ code: err.code, message: err.message });
+        }
+        return reply.status(502).send({
+          code: "BRIDGE_UNREACHABLE",
+          message: `Gemini tunnel (bridge gateway) is not reachable: ${err?.message || err}`,
+        });
+      }
+    };
+
+  fastify.get("/gemini-tunnel", geminiTunnelHandler("GET", ""));
+  fastify.get("/management/gemini-tunnel", geminiTunnelHandler("GET", ""));
+  fastify.post("/gemini-tunnel/token", geminiTunnelHandler("POST", "/token", true));
+  fastify.post("/management/gemini-tunnel/token", geminiTunnelHandler("POST", "/token", true));
+  fastify.post("/gemini-tunnel/start", geminiTunnelHandler("POST", "/start"));
+  fastify.post("/management/gemini-tunnel/start", geminiTunnelHandler("POST", "/start"));
+  fastify.post("/gemini-tunnel/stop", geminiTunnelHandler("POST", "/stop"));
+  fastify.post("/management/gemini-tunnel/stop", geminiTunnelHandler("POST", "/stop"));
+
   fastify.post<{ Body?: { reason?: string } }>("/shutdown", async (request, reply) => {
     mcpContext.setPaused(true);
     const reason = request.body?.reason || "Desktop shutdown";

@@ -341,6 +341,64 @@ class ApiBridge {
     );
   }
 
+  // Gemini Key Door (open-edition Gemini connection via URL key)
+  async getGeminiKeyStatus(): Promise<GeminiKeyStatusDto> {
+    return this.fetchJson<GeminiKeyStatusDto>("/api/management/gemini-key");
+  }
+
+  async enableGeminiKey(): Promise<GeminiKeyStatusDto> {
+    return this.fetchJson<GeminiKeyStatusDto>("/api/management/gemini-key/enable", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+
+  async rotateGeminiKey(): Promise<GeminiKeyStatusDto> {
+    return this.fetchJson<GeminiKeyStatusDto>("/api/management/gemini-key/rotate", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+
+  async disableGeminiKey(): Promise<GeminiKeyStatusDto> {
+    return this.fetchJson<GeminiKeyStatusDto>("/api/management/gemini-key/disable", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+
+  async setGeminiKeyBaseUrl(baseUrl: string): Promise<GeminiKeyStatusDto> {
+    return this.fetchJson<GeminiKeyStatusDto>("/api/management/gemini-key/base-url", {
+      method: "POST",
+      body: JSON.stringify({ baseUrl }),
+    });
+  }
+
+  async getGeminiTunnelStatus(): Promise<GeminiTunnelStatusDto> {
+    return this.fetchJson<GeminiTunnelStatusDto>("/api/management/gemini-tunnel");
+  }
+
+  async setGeminiTunnelToken(token: string): Promise<GeminiTunnelStatusDto> {
+    return this.fetchJson<GeminiTunnelStatusDto>("/api/management/gemini-tunnel/token", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+  }
+
+  async startGeminiTunnel(): Promise<GeminiTunnelStatusDto> {
+    return this.fetchJson<GeminiTunnelStatusDto>("/api/management/gemini-tunnel/start", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+
+  async stopGeminiTunnel(): Promise<GeminiTunnelStatusDto> {
+    return this.fetchJson<GeminiTunnelStatusDto>("/api/management/gemini-tunnel/stop", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+
   // Runners
   async listRunners(): Promise<{ runners: RunnerInfo[] }> {
     let raw: any;
@@ -2302,6 +2360,23 @@ export interface DesktopTunnelApi {
   stop(): Promise<TunnelStatusDto>;
   clearConfig(): Promise<TunnelStatusDto>;
   testConnection(params?: TunnelTestConnectionParams): Promise<TunnelTestConnectionResult>;
+}
+
+export interface GeminiKeyStatusDto {
+  enabled: boolean;
+  url?: string;
+  baseUrlOverride?: string | null;
+  scopes?: string[];
+  updatedAt?: string;
+}
+
+export interface GeminiTunnelStatusDto {
+  state: "down" | "starting" | "up";
+  publicUrl?: string | null;
+  hasToken: boolean;
+  ngrokFound: boolean;
+  desiredOn: boolean;
+  ours: boolean;
 }
 
 export interface TunnelStatusDto {

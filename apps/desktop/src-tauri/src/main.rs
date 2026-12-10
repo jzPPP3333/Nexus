@@ -11,6 +11,7 @@ use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
+use tauri::Emitter;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -3538,6 +3539,13 @@ pub fn apply_crisp_windows_icons(hwnd_val: isize) {
     }
 }
 
+struct PendingDeepLink(Mutex<Option<String>>);
+
+#[tauri::command]
+fn take_pending_deep_link(state: tauri::State<'_, PendingDeepLink>) -> Option<String> {
+    state.0.lock().ok().and_then(|mut g| g.take())
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     {
@@ -3547,23 +3555,35 @@ fn main() {
         }
     }
 
+    let initial_deep_link = std::env::args().find(|a| a.starts_with("nexus://"));
     let supervisor = Arc::new(Mutex::new(SupervisorState::default()));
     let supervisor_exit_clone = supervisor.clone();
     let supervisor_tray = supervisor.clone();
 
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .manage(PendingDeepLink(Mutex::new(initial_deep_link)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(url) = args.iter().find(|a| a.starts_with("nexus://")).cloned() {
+                if let Some(st) = app.try_state::<PendingDeepLink>() {
+                    if let Ok(mut g) = st.0.lock() {
+                        *g = Some(url.clone());
+                    }
+                }
+                let _ = app.emit("nexus-deep-link", url);
+            }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
         }))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(supervisor.clone())
         .invoke_handler(tauri::generate_handler![
+            take_pending_deep_link,
             desktop_open_url,
             get_desktop_version,
             check_desktop_health,

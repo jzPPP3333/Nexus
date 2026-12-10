@@ -31,6 +31,8 @@ import {
   isRedirectUriAllowed,
   escapeHtml,
 } from "./oauth.js";
+import { GeminiKeyStore, GEMINI_DOOR_SCOPES } from "./gemini-key.js";
+import { GeminiTunnelManager } from "./gemini-tunnel.js";
 import {
   ProjectBuilderRuntime,
   CapabilityResolver,
@@ -112,6 +114,25 @@ const nexusClient = new NexusClient({
 ProviderRegistry.getInstance().setNexusClient(nexusClient);
 
 const oauthStore = new OAuthStore();
+const geminiKeyStore = new GeminiKeyStore(oauthStore);
+// One-click ngrok tunnel for the key door: when a tunnel comes up, the
+// door's public base URL follows it; when our tunnel goes down, an
+// override the tunnel set is cleared again (a manual override the user
+// typed is never touched).
+let tunnelOwnedUrl: string | null = null;
+const geminiTunnel = new GeminiTunnelManager(PORT, {
+  onUp: (url) => {
+    tunnelOwnedUrl = url;
+    geminiKeyStore.setBaseUrlOverride(url);
+  },
+  onDown: () => {
+    if (tunnelOwnedUrl && geminiKeyStore.baseUrlOverride() === tunnelOwnedUrl) {
+      geminiKeyStore.setBaseUrlOverride(null);
+    }
+    tunnelOwnedUrl = null;
+  },
+});
+geminiTunnel.resumeIfDesired();
 
 export class RateLimiter {
   private limits = new Map<string, number[]>();
@@ -427,6 +448,46 @@ export async function handleBridgeRequest(req: http.IncomingMessage, res: http.S
   res.setHeader("X-Request-Id", requestId);
 
   const baseUrl = resolveBaseUrl(req);
+  // Gemini key door (open edition): a request to /mcp/gemini/<urlKey> is
+  // rewritten to /mcp and authenticated with the door's dedicated OAuth
+  // access token, so every downstream check (auth, scopes, sessions) behaves
+  // exactly as it does for any other OAuth client. Unknown or disabled keys
+  // get the same plain 404 as any unknown path.
+  const geminiDoorMatch = /^\/mcp\/gemini\/([A-Za-z0-9_-]{43})$/.exec(
+    (req.url || "").split("?")[0]
+  );
+  if (geminiDoorMatch) {
+    const doorKey = geminiDoorMatch[1] ?? "";
+    const doorToken = geminiKeyStore.validateKey(doorKey)
+      ? geminiKeyStore.accessToken()
+      : null;
+    if (!doorToken) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Not Found" }));
+      return;
+    }
+    // Gemini-only door: Google's MCP fetcher identifies itself with the
+    // User-Agent "Google" (observed live; it sends no Origin header).
+    // Anything else -- other AI clients, browsers, command-line tools --
+    // gets the same plain 404 as a wrong key, even with a valid key.
+    const doorUa = ((req.headers["user-agent"] as string) || "").trim();
+    const isGeminiFetcher =
+      doorUa === "Google" || doorUa.startsWith("Google-") || doorUa.startsWith("Google ");
+    if (!isGeminiFetcher) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Not Found" }));
+      return;
+    }
+    req.headers.authorization = `Bearer ${doorToken}`;
+    // The URL key is the credential for this door: mark the request so the
+    // transport-origin guard below lets it through (Gemini's fetcher does
+    // not present a browser origin the guard could allowlist).
+    (req as any).__nexusGeminiDoor = true;
+    const rawUrl = req.url || "";
+    req.url =
+      "/mcp" + (rawUrl.includes("?") ? rawUrl.slice(rawUrl.indexOf("?")) : "");
+  }
+
   const url = new URL(req.url || "/", baseUrl);
   const pathname = url.pathname;
 
@@ -501,8 +562,8 @@ export async function handleBridgeRequest(req: http.IncomingMessage, res: http.S
     Boolean(req.headers["cf-connecting-ip"] || req.headers["x-forwarded-host"] || req.headers["x-forwarded-for"]) ||
     (hostLower !== "" && !hostLower.startsWith("127.0.0.1") && !hostLower.startsWith("localhost") && !hostLower.startsWith("[::1]"));
 
-  if (isRemoteHost) {
-    const allowedRemoteOrigins = ["chatgpt.com", "chat.openai.com", "aistudio.google.com", "deepseek.com"];
+  if (isRemoteHost && !(req as any).__nexusGeminiDoor) {
+    const allowedRemoteOrigins = ["chatgpt.com", "chat.openai.com", "aistudio.google.com", "deepseek.com", "gemini.google.com"];
     const userAgentLower = userAgent.toLowerCase();
     const originLower = String(req.headers["origin"] || "").toLowerCase();
     const refererLower = String(req.headers["referer"] || "").toLowerCase();
@@ -759,6 +820,152 @@ export async function handleBridgeRequest(req: http.IncomingMessage, res: http.S
       res.end(JSON.stringify({ error: "invalid_client_metadata", error_description: err.message }));
       return;
     }
+  }
+
+  // 5.9 Gemini key door management (requires loopback + lm_ token)
+  if (pathname === "/gemini/key" || pathname.startsWith("/gemini/key/")) {
+    if (!verifyLoopbackManagementAuth(req)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: "FORBIDDEN",
+          message:
+            "Gemini key management requires local loopback management authorization",
+        })
+      );
+      return;
+    }
+    const doorBaseUrl = geminiKeyStore.baseUrlOverride() || baseUrl;
+    const doorStatus = () => {
+      const key = geminiKeyStore.currentUrlKey();
+      return {
+        enabled: geminiKeyStore.isEnabled(),
+        url: key ? `${doorBaseUrl}/mcp/gemini/${key}` : null,
+        baseUrlOverride: geminiKeyStore.baseUrlOverride(),
+        scopes: GEMINI_DOOR_SCOPES,
+      };
+    };
+    if (req.method === "GET" && pathname === "/gemini/key") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(doorStatus()));
+      return;
+    }
+    if (req.method === "POST" && pathname === "/gemini/key/base-url") {
+      let parsedBody: any = null;
+      try {
+        parsedBody = JSON.parse((await readRequestBody(req, 64 * 1024)) || "{}");
+      } catch {
+        parsedBody = null;
+      }
+      const rawBase =
+        typeof parsedBody?.baseUrl === "string" ? parsedBody.baseUrl.trim() : "";
+      if (rawBase) {
+        let baseOk = false;
+        try {
+          const u = new URL(rawBase);
+          baseOk = u.protocol === "https:" || u.protocol === "http:";
+        } catch {
+          baseOk = false;
+        }
+        if (!baseOk) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: "INVALID_BASE_URL",
+              message: "baseUrl must be an http(s) URL",
+            })
+          );
+          return;
+        }
+      }
+      geminiKeyStore.setBaseUrlOverride(rawBase || null);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(doorStatus()));
+      return;
+    }
+    if (req.method === "POST" && pathname === "/gemini/key/enable") {
+      geminiKeyStore.enable();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify(doorStatus())
+      );
+      return;
+    }
+    if (req.method === "POST" && pathname === "/gemini/key/rotate") {
+      geminiKeyStore.rotate();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify(doorStatus())
+      );
+      return;
+    }
+    if (req.method === "POST" && pathname === "/gemini/key/disable") {
+      geminiKeyStore.disable();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ enabled: false, url: null }));
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Not Found" }));
+    return;
+  }
+
+  // 5.10 Gemini key door tunnel management (requires loopback + lm_ token)
+  if (pathname === "/gemini/tunnel" || pathname.startsWith("/gemini/tunnel/")) {
+    if (!verifyLoopbackManagementAuth(req)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: "FORBIDDEN",
+          message:
+            "Gemini tunnel management requires local loopback management authorization",
+        })
+      );
+      return;
+    }
+    if (req.method === "GET" && pathname === "/gemini/tunnel") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(await geminiTunnel.status()));
+      return;
+    }
+    if (req.method === "POST" && pathname === "/gemini/tunnel/token") {
+      let parsedBody: any = null;
+      try {
+        parsedBody = JSON.parse((await readRequestBody(req, 64 * 1024)) || "{}");
+      } catch {
+        parsedBody = null;
+      }
+      geminiTunnel.setToken(
+        typeof parsedBody?.token === "string" ? parsedBody.token : null
+      );
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(await geminiTunnel.status()));
+      return;
+    }
+    if (req.method === "POST" && pathname === "/gemini/tunnel/start") {
+      try {
+        const status = await geminiTunnel.start();
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(status));
+      } catch (err: any) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            error: err?.code || "TUNNEL_ERROR",
+            message: err?.message || String(err),
+          })
+        );
+      }
+      return;
+    }
+    if (req.method === "POST" && pathname === "/gemini/tunnel/stop") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(await geminiTunnel.stop()));
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Not Found" }));
+    return;
   }
 
   // 6.0 Local Desktop List Pending OAuth Requests (requires loopback + lm_ token)
@@ -2189,6 +2396,15 @@ export async function handleBridgeRequest(req: http.IncomingMessage, res: http.S
         const tools = mgr.scan();
         mgr.syncToDynamicCatalog(DynamicCatalog.getInstance());
         return sendJson(200, { success: true, rootDir: mgr.rootDir, tools });
+      }
+      if (pathname === "/api/custom-tools/marketplace" && req.method === "GET") {
+        const catalog = await mgr.getMarketplaceCatalog();
+        return sendJson(200, { success: true, ...catalog });
+      }
+      if (pathname === "/api/custom-tools/install" && req.method === "POST") {
+        const body = JSON.parse((await readRequestBody(req, 512 * 1024)) || "{}");
+        const installed = await mgr.installFromRemote(body);
+        return sendJson(200, { success: true, tool: installed });
       }
       if (pathname === "/api/custom-tools/create" && req.method === "POST") {
         const body = JSON.parse((await readRequestBody(req, 512 * 1024)) || "{}");

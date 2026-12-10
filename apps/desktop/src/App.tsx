@@ -117,6 +117,34 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const handleDeepLinkUrl = (url: string) => {
+      if (!url || !url.startsWith("nexus://")) return;
+      sessionStorage.setItem("nexus_pending_install", url);
+      setCurrentPage("custom-tools");
+      window.dispatchEvent(new CustomEvent("nexus:install-tool", { detail: url }));
+    };
+
+    let unlisten: (() => void) | undefined;
+    (async () => {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const pending = await invoke<string | null>("take_pending_deep_link");
+        if (pending) handleDeepLinkUrl(pending);
+      } catch {}
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        unlisten = await listen<string>("nexus-deep-link", (ev) => {
+          if (typeof ev.payload === "string") handleDeepLinkUrl(ev.payload);
+        });
+      } catch {}
+    })();
+
+    return () => {
+      try { unlisten?.(); } catch {}
+    };
+  }, []);
+
+  useEffect(() => {
     const handleNavigateMcpGuide = () => {
       setSettingsInitialTab("mcp");
       setCurrentPage("settings");

@@ -649,6 +649,248 @@ export class CustomToolManager {
     if (this.catalogRef) this.syncToDynamicCatalog(this.catalogRef);
   }
 
+  private findLocalPluginsDir(): string | null {
+    const candidates = [
+      path.resolve(process.cwd(), "plugins"),
+      path.resolve(process.cwd(), "..", "..", "plugins"),
+      path.resolve(path.dirname(process.execPath), "resources", "plugins"),
+    ];
+    for (const c of candidates) {
+      if (fs.existsSync(path.join(c, "index.json"))) return c;
+    }
+    return null;
+  }
+
+  private assertSafeRemoteUrl(rawUrl: string): URL {
+    const u = new URL(rawUrl);
+    const isHttps = u.protocol === "https:";
+    const isLocalHttp = u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost");
+    if (!isHttps && !isLocalHttp) {
+      throw new Error(`Unsupported plugin URL protocol '${u.protocol}'. Only https:// or loopback http:// is allowed.`);
+    }
+    return u;
+  }
+
+  public async getMarketplaceCatalog(): Promise<{
+    source: string;
+    baseUrl: string;
+    plugins: Array<{
+      id: string;
+      name: string;
+      fullName: string;
+      description: string;
+      version: string;
+      author: string;
+      runtime: CustomToolRuntime;
+      risk: CustomToolRisk;
+      sha256: string;
+      files: string[];
+    }>;
+  }> {
+    const registryUrl =
+      (process.env.NEXUS_PLUGIN_REGISTRY_URL || "").trim() ||
+      "https://raw.githubusercontent.com/ysunyang4/Nexus/main/plugins/index.json";
+    try {
+      this.assertSafeRemoteUrl(registryUrl);
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 4000);
+      try {
+        const res = await fetch(registryUrl, { signal: ctrl.signal });
+        if (res.ok) {
+          const data: any = await res.json();
+          if (data && Array.isArray(data.plugins)) {
+            return {
+              source: registryUrl,
+              baseUrl: typeof data.baseUrl === "string" ? data.baseUrl : registryUrl.replace(/\/index\.json$/, ""),
+              plugins: data.plugins,
+            };
+          }
+        }
+      } finally {
+        clearTimeout(t);
+      }
+    } catch {}
+
+    const localDir = this.findLocalPluginsDir();
+    if (localDir) {
+      try {
+        const data = JSON.parse(fs.readFileSync(path.join(localDir, "index.json"), "utf-8"));
+        if (data && Array.isArray(data.plugins)) {
+          return {
+            source: "local-plugins",
+            baseUrl: typeof data.baseUrl === "string" ? data.baseUrl : "https://raw.githubusercontent.com/ysunyang4/Nexus/main/plugins",
+            plugins: data.plugins,
+          };
+        }
+      } catch {}
+    }
+
+    return {
+      source: "builtin-fallback",
+      baseUrl: "https://raw.githubusercontent.com/ysunyang4/Nexus/main/plugins",
+      plugins: [
+        {
+          id: "aihot_news",
+          name: "aihot_news",
+          fullName: "custom_aihot_news",
+          description: "Query real-time Chinese AI news, daily briefings, hot topics, or search AIHOT (aihot.news) without needing an API key.",
+          version: "1.0.0",
+          author: "Nexus Official",
+          runtime: "python",
+          risk: "read",
+          sha256: "",
+          files: ["tool.json", "main.py"],
+        },
+        {
+          id: "mcp_env_check",
+          name: "mcp_env_check",
+          fullName: "custom_mcp_env_check",
+          description: "Detect available MCP runtimes (uv, uvx, python, node, npm, npx, git) and their versions/paths on this machine.",
+          version: "1.0.0",
+          author: "Nexus Official",
+          runtime: "python",
+          risk: "read",
+          sha256: "",
+          files: ["tool.json", "main.py"],
+        },
+        {
+          id: "mcp_install_pkg",
+          name: "mcp_install_pkg",
+          fullName: "custom_mcp_install_pkg",
+          description: "Download and install an MCP server package locally (npm, uv, pip, or git) into an isolated directory under LocalBridge/mcp-installed.",
+          version: "1.0.0",
+          author: "Nexus Official",
+          runtime: "python",
+          risk: "exec",
+          sha256: "",
+          files: ["tool.json", "main.py"],
+        },
+        {
+          id: "storage_scan",
+          name: "storage_scan",
+          fullName: "custom_storage_scan",
+          description: "Read-only storage scanner (Windows/macOS/Linux): collects disk capacities and cache hotspot sizes as structured JSON.",
+          version: "1.0.0",
+          author: "Nexus Official",
+          runtime: "python",
+          risk: "read",
+          sha256: "",
+          files: ["tool.json", "main.py"],
+        },
+        {
+          id: "md_to_html",
+          name: "md_to_html",
+          fullName: "custom_md_to_html",
+          description: "Convert a Markdown file or Markdown text into a clean, styled standalone HTML report.",
+          version: "1.0.0",
+          author: "Nexus Official",
+          runtime: "python",
+          risk: "write",
+          sha256: "",
+          files: ["tool.json", "main.py"],
+        },
+      ],
+    };
+  }
+
+  public async installFromRemote(params: {
+    id?: string;
+    baseUrl?: string;
+    manifestUrl?: string;
+    expectedSha256?: string;
+  }): Promise<CustomToolRecord> {
+    const rawId = (params.id || "").trim();
+    if (rawId && !VALID_NAME_RE.test(rawId)) {
+      throw new Error("Plugin id must match /^[a-z0-9_]{1,64}$/");
+    }
+
+    let manifestBuf: Buffer | null = null;
+    let pluginBaseUrl = (params.baseUrl || "").trim().replace(/\/+$/, "");
+    let manifestUrl = (params.manifestUrl || "").trim();
+
+    if (!manifestUrl && rawId && pluginBaseUrl) {
+      manifestUrl = `${pluginBaseUrl}/${encodeURIComponent(rawId)}/tool.json`;
+    }
+
+    if (manifestUrl) {
+      this.assertSafeRemoteUrl(manifestUrl);
+      if (!pluginBaseUrl) {
+        pluginBaseUrl = manifestUrl.replace(/\/[^/]+$/, "");
+      }
+      try {
+        const res = await fetch(manifestUrl);
+        if (res.ok) {
+          manifestBuf = Buffer.from(await res.arrayBuffer());
+        }
+      } catch {}
+    }
+
+    // Fallback to local plugins/<id>/ if remote URL is unreachable
+    const localPluginsDir = this.findLocalPluginsDir();
+    const localPluginDir = localPluginsDir && rawId ? path.join(localPluginsDir, rawId) : null;
+    if (!manifestBuf && localPluginDir && fs.existsSync(path.join(localPluginDir, "tool.json"))) {
+      manifestBuf = fs.readFileSync(path.join(localPluginDir, "tool.json"));
+    }
+    if (!manifestBuf) {
+      throw new Error(`Failed to download plugin manifest${manifestUrl ? ` from ${manifestUrl}` : ""}`);
+    }
+
+    const parsed = JSON.parse(manifestBuf.toString("utf-8"));
+    const name = typeof parsed?.name === "string" ? parsed.name.trim() : "";
+    if (!VALID_NAME_RE.test(name)) {
+      throw new Error("Plugin manifest.name must match /^[a-z0-9_]{1,64}$/");
+    }
+    if (RESERVED_TOOL_NAMES.has(`custom_${name}`) || RESERVED_TOOL_NAMES.has(name)) {
+      throw new Error(`Plugin name 'custom_${name}' conflicts with a reserved tool`);
+    }
+    const entry = typeof parsed?.entry === "string" ? parsed.entry.trim() : "";
+    if (!entry || path.isAbsolute(entry) || entry.includes("..") || entry.includes("/") || entry.includes("\\")) {
+      throw new Error("Plugin manifest.entry must be a single safe relative filename inside the plugin folder");
+    }
+
+    let entryBuf: Buffer | null = null;
+    if (pluginBaseUrl) {
+      const entryUrl = `${pluginBaseUrl}/${rawId ? `${encodeURIComponent(rawId)}/` : ""}${encodeURIComponent(entry)}`;
+      const fallbackEntryUrl = manifestUrl ? manifestUrl.replace(/\/[^/]+$/, `/${encodeURIComponent(entry)}`) : entryUrl;
+      for (const candidateUrl of [fallbackEntryUrl, entryUrl]) {
+        try {
+          this.assertSafeRemoteUrl(candidateUrl);
+          const res = await fetch(candidateUrl);
+          if (res.ok) {
+            entryBuf = Buffer.from(await res.arrayBuffer());
+            break;
+          }
+        } catch {}
+      }
+    }
+    if (!entryBuf && localPluginDir && fs.existsSync(path.join(localPluginDir, entry))) {
+      entryBuf = fs.readFileSync(path.join(localPluginDir, entry));
+    }
+    if (!entryBuf) {
+      throw new Error(`Failed to download plugin entry script '${entry}'`);
+    }
+
+    const expectedSha = (params.expectedSha256 || "").trim().toLowerCase();
+    if (expectedSha) {
+      const actualSha = this.computeHash(manifestBuf, entryBuf).toLowerCase();
+      if (actualSha !== expectedSha) {
+        throw new Error(`Plugin SHA-256 mismatch (expected ${expectedSha.slice(0, 12)}..., got ${actualSha.slice(0, 12)}...)`);
+      }
+    }
+
+    const targetDir = path.join(this.rootDir, name);
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(targetDir, "tool.json"), manifestBuf);
+    fs.writeFileSync(path.join(targetDir, entry), entryBuf);
+
+    // Security invariant: newly installed plugins ALWAYS start disabled until user approves
+    this.state[name] = { enabled: false, sha256: "", updatedAt: Date.now() };
+    this.saveState();
+    this.scan();
+    if (this.catalogRef) this.syncToDynamicCatalog(this.catalogRef);
+    return this.getTool(name)!;
+  }
+
   public async executeTool(
     nameOrFull: string,
     args: Record<string, any>,

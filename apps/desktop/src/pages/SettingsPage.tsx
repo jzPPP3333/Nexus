@@ -28,6 +28,7 @@ import {
   DownloadCloud,
   FolderOpen,
   Unlock,
+  KeyRound,
   HardDrive,
   ExternalLink,
   Github,
@@ -51,6 +52,7 @@ import {
 import nexusLogo from "../assets/nexus.png";
 import { ChatGPTConnection } from "../components/connections/ChatGPTConnection.js";
 import { WebAgentConnection } from "../components/connections/WebAgentConnection.js";
+import { GeminiKeyDoorConnection } from "../components/connections/GeminiKeyDoorConnection.js";
 import { ConnectionCenterErrorBoundary } from "../components/common/AppErrorBoundary.js";
 import { DesktopPage } from "./computer/DesktopPage.js";
 import { FilesPage } from "./computer/FilesPage.js";
@@ -195,7 +197,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     mcpGuideTrigger ? "guide" : "servers"
   );
   const [managedMcpServices, setManagedMcpServices] = useState<ManagedMcpStateDto[]>([]);
-  const [connectionsSubTab, setConnectionsSubTab] = useState<"chatgpt" | "webagent">("chatgpt");
+  const [connectionsSubTab, setConnectionsSubTab] = useState<"chatgpt" | "webagent" | "gemini">("chatgpt");
 
   useEffect(() => {
     if (activeTab !== "mcp") return;
@@ -959,6 +961,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <Compass className="w-3.5 h-3.5" />
                 <span>{isZh ? "WebAgent 浏览器插件" : "WebAgent Extension"}</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => setConnectionsSubTab("gemini")}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                  connectionsSubTab === "gemini"
+                    ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]  font-semibold"
+                    : "text-theme-secondary hover:text-theme-primary hover:bg-theme-card-hover border border-transparent"
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>{isZh ? "Gemini 钥匙门" : "Gemini Key Door"}</span>
+              </button>
             </div>
 
             <ConnectionCenterErrorBoundary isZh={isZh}>
@@ -968,11 +983,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   onRefreshAll={onRefresh}
                   uxMode={uxMode}
                 />
-              ) : (
+              ) : connectionsSubTab === "webagent" ? (
                 <WebAgentConnection
                   tunnelStatus={tunnelStatus}
                   onRefreshAll={onRefresh}
                 />
+              ) : (
+                <GeminiKeyDoorConnection />
               )}
             </ConnectionCenterErrorBoundary>
           </div>

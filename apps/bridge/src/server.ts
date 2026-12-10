@@ -3733,8 +3733,8 @@ export async function handleMcpHttpRequest(
     Boolean(req.headers["cf-connecting-ip"] || req.headers["x-forwarded-host"] || req.headers["x-forwarded-for"]) ||
     (hostLower !== "" && !hostLower.startsWith("127.0.0.1") && !hostLower.startsWith("localhost") && !hostLower.startsWith("[::1]"));
 
-  if (isRemoteHost) {
-    const allowedRemoteOrigins = ["chatgpt.com", "chat.openai.com", "aistudio.google.com", "deepseek.com"];
+  if (isRemoteHost && !(req as any).__nexusGeminiDoor) {
+    const allowedRemoteOrigins = ["chatgpt.com", "chat.openai.com", "aistudio.google.com", "deepseek.com", "gemini.google.com"];
     const userAgentLower = String(req.headers["user-agent"] || "").toLowerCase();
     const originLower = String(req.headers["origin"] || "").toLowerCase();
     const refererLower = String(req.headers["referer"] || "").toLowerCase();

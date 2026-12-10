@@ -1089,6 +1089,36 @@ export class OAuthStore {
   /**
    * Validates an incoming OAuth Access Token.
    */
+  /**
+   * Registers a directly-issued access token (no authorization flow), for
+   * first-party bridge features such as the Gemini key door. The token is
+   * validated by validateAccessToken exactly like a flow-issued token.
+   */
+  public registerDirectAccessToken(params: {
+    accessToken: string;
+    clientId: string;
+    scope: string;
+    expiresAt: number;
+  }): void {
+    const record: OAuthAccessTokenRecord = {
+      access_token: params.accessToken,
+      token_type: "Bearer",
+      client_id: params.clientId,
+      scope: params.scope,
+      createdAt: Date.now(),
+      expiresAt: params.expiresAt,
+    };
+    this.accessTokens.set(params.accessToken, record);
+    this.saveToDisk();
+  }
+
+  /** Revokes a directly-issued access token. */
+  public revokeDirectAccessToken(accessToken: string): void {
+    if (this.accessTokens.delete(accessToken)) {
+      this.saveToDisk();
+    }
+  }
+
   public validateAccessToken(token: string): { valid: boolean; record?: OAuthAccessTokenRecord } {
     if (!token || !token.startsWith("mcp_oa_")) {
       return { valid: false };
