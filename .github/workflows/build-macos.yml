@@ -76,6 +76,15 @@ jobs:
             pnpm --filter=@localbridge/desktop exec tauri build --bundles dmg,app
           fi
 
+      - name: Verify macOS app signature
+        run: |
+          set -euo pipefail
+          APP="apps/desktop/src-tauri/target/release/bundle/macos/Nexus.app"
+          if [ "${{ matrix.target }}" = "universal-apple-darwin" ]; then
+            APP="apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/Nexus.app"
+          fi
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
       - name: Upload macOS Artifacts (.dmg)
         uses: actions/upload-artifact@v4
         with:

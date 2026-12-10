@@ -116,6 +116,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm --filter=@localbridge/desktop exec tauri build --target ${{ matrix.target }} --bundles app,dmg --config '${{ env.UPDATER_CONFIG }}'
+      - name: Verify macOS app signature
+        run: |
+          set -euo pipefail
+          codesign --verify --deep --strict --verbose=2 \
+            "apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos/Nexus.app"
       - name: Collect
         run: |
           set -euo pipefail
